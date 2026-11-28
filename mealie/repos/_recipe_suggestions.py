@@ -368,11 +368,21 @@ class RecipeSuggestionMixin:
         if user_tool_ids:
             q = self._filter_suggestions_by_tools(q, params, tools_alias, tool_ids_with_on_hand)
 
-        # foods are checked when the user picks some, or when every food has to be available
-        checks_foods = bool(user_food_ids) or params.require_all_foods_available
+        # foods are checked when the user picks some, when every food must be available, or when
+        # auto-suggesting from the household's on-hand foods
+        use_on_hand_as_matches = (
+            params.suggest_from_on_hand
+            and params.include_foods_on_hand
+            and not user_food_ids
+        )
+        if use_on_hand_as_matches and not food_ids_with_on_hand:
+            return []
+
+        checks_foods = bool(user_food_ids) or params.require_all_foods_available or use_on_hand_as_matches
+        match_food_ids = food_ids_with_on_hand if use_on_hand_as_matches else user_food_ids
         if checks_foods:
             q = self._filter_suggestions_by_foods(
-                q, params, settings_alias, ingredients_alias, user_food_ids, food_ids_with_on_hand
+                q, params, settings_alias, ingredients_alias, match_food_ids, food_ids_with_on_hand
             )
 
         ## Add filters and loader options

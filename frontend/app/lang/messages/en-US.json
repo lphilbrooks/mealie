@@ -748,7 +748,12 @@
     "include-substitutions": "Include Substitutions",
     "only-recipes-with-all-ingredients": "Only Show Recipes With Every Ingredient Available",
     "show-what-we-can-make": "Show what we can make with what we have",
+    "show-almost-ready-recipes": "Show almost ready recipes too",
     "update-what-we-have": "Update what we have",
+    "edit-what-we-have": "Edit What We Have",
+    "using-what-we-have": "No foods marked in What We Have yet|Using 1 food from What We Have|Using {count} foods from What We Have",
+    "not-using-what-we-have": "Not using What We Have",
+    "ready-to-make-only": "Ready to make only",
     "substituting": "Substituting",
     "substitute-for-food": "{substitute} for {food}",
     "max-missing-ingredients": "Max Missing Ingredients",
@@ -1387,6 +1392,16 @@
     "no-foods-match": "No foods match",
     "no-foods-match-hint": "Try a different search, or switch the filter to All.",
     "show-more": "Show more ({count} hidden)",
-    "find-recipes-we-can-make": "Find recipes we can make"
+    "find-recipes-we-can-make": "Find recipes we can make",
+    "add-food": "Add food",
+    "add-named-food": "Add \"{food}\"",
+    "mark-on-hand-now": "Have it on hand now",
+    "food-added": "Added \"{food}\" to foods.",
+    "could-not-create-food": "Couldn't create \"{food}\". Please try again.",
+    "food-already-exists": "Already exists as \"{name}\".",
+    "already-in-what-we-have": "Already marked as Have it.",
+    "mark-existing-have-it": "Mark as Have it",
+    "hidden-in-all-foods": "1 matching food isn't in a recipe yet|{count} matching foods aren't in a recipe yet",
+    "show-all-foods-matches": "Show all database foods"
   }
 }

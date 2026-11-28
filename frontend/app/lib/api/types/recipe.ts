@@ -520,6 +520,7 @@ export interface RecipeSuggestionQuery {
   includeToolsOnHand?: boolean;
   includeSubstitutions?: boolean;
   requireAllFoodsAvailable?: boolean;
+  suggestFromOnHand?: boolean;
 }
 export interface RecipeSuggestionResponse {
   items: RecipeSuggestionResponseItem[];

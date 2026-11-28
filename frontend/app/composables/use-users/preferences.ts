@@ -230,7 +230,7 @@ export function useRecipeFinderPreferences(): Ref<UserRecipeFinderPreferences> {
       toolIds: [],
       queryFilter: "",
       queryFilterJSON: { parts: [] } as QueryFilterJSON,
-      maxMissingFoods: 20,
+      maxMissingFoods: 5,
       maxMissingTools: 20,
       includeFoodsOnHand: true,
       includeToolsOnHand: true,

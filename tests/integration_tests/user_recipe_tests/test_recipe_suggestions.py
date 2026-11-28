@@ -948,3 +948,153 @@ def test_require_all_foods_available_with_on_hand_substitute(api_client: TestCli
         assert str(recipe.id) not in without_substitutions
     finally:
         unique_user.repos.recipes.delete(recipe.slug)
+
+
+def test_suggest_from_on_hand_returns_ready_and_almost_ready_ranked(
+    api_client: TestClient, h2_user: TestUser
+):
+    """
+    With suggestFromOnHand=True and no explicit foods picked, suggestions include ready and
+    almost-ready recipes ranked by fewest missing foods, then most on-hand matches.
+    """
+
+    on_hand_a = create_food(h2_user, on_hand=True)
+    on_hand_b = create_food(h2_user, on_hand=True)
+    on_hand_c = create_food(h2_user, on_hand=True)
+    missing_1 = create_food(h2_user)
+    missing_2 = create_food(h2_user)
+    unrelated = create_food(h2_user)
+
+    ready = create_recipe(h2_user, foods=[on_hand_a, on_hand_b])
+    almost_many_matches = create_recipe(h2_user, foods=[on_hand_a, on_hand_b, on_hand_c, missing_1])
+    almost_few_matches = create_recipe(h2_user, foods=[on_hand_a, missing_1])
+    too_many_missing = create_recipe(h2_user, foods=[on_hand_a, missing_1, missing_2])
+    no_matches = create_recipe(h2_user, foods=[unrelated])
+    no_foods = create_recipe(h2_user, foods=[])
+
+    created = [ready, almost_many_matches, almost_few_matches, too_many_missing, no_matches, no_foods]
+    try:
+        items = suggestion_items(
+            api_client,
+            h2_user,
+            [],
+            suggestFromOnHand=True,
+            includeFoodsOnHand=True,
+            maxMissingFoods=1,
+            limit=50,
+        )
+        test_ids = {str(r.id) for r in created}
+        found = [item for item in items if item["recipe"]["id"] in test_ids]
+
+        assert [item["recipe"]["id"] for item in found] == [
+            str(ready.id),
+            str(almost_many_matches.id),
+            str(almost_few_matches.id),
+        ]
+        assert found[0]["missingFoods"] == []
+        assert [f["id"] for f in found[1]["missingFoods"]] == [str(missing_1.id)]
+        assert [f["id"] for f in found[2]["missingFoods"]] == [str(missing_1.id)]
+    finally:
+        for recipe in created:
+            h2_user.repos.recipes.delete(recipe.slug)
+
+
+def test_suggest_from_on_hand_with_no_on_hand_foods_returns_empty(api_client: TestClient, h2_user: TestUser):
+    """If the household has nothing on hand and picks nothing, suggestFromOnHand returns empty."""
+
+    household = h2_user.repos.households.get_by_slug_or_id(h2_user.household_id)
+    assert household is not None
+    # Clear any foods left on hand by earlier tests in this module for h2_user's household.
+    on_hand_ids = [
+        food.id
+        for food in h2_user.repos.ingredient_foods.get_all()
+        if household.slug in (food.households_with_ingredient_food or [])
+    ]
+    if on_hand_ids:
+        h2_user.repos.ingredient_foods.remove_on_hand(h2_user.household_id, on_hand_ids)
+
+    missing = create_food(h2_user)
+    recipe = create_recipe(h2_user, foods=[missing])
+    try:
+        items = suggestion_items(
+            api_client,
+            h2_user,
+            [],
+            suggestFromOnHand=True,
+            includeFoodsOnHand=True,
+            maxMissingFoods=5,
+        )
+        assert items == []
+    finally:
+        h2_user.repos.recipes.delete(recipe.slug)
+
+
+def test_suggest_from_on_hand_respects_require_all_foods_available(
+    api_client: TestClient, unique_user: TestUser
+):
+    on_hand = create_food(unique_user, on_hand=True)
+    missing = create_food(unique_user)
+    ready = create_recipe(unique_user, foods=[on_hand])
+    almost = create_recipe(unique_user, foods=[on_hand, missing])
+    try:
+        items = suggestion_items(
+            api_client,
+            unique_user,
+            [],
+            suggestFromOnHand=True,
+            includeFoodsOnHand=True,
+            requireAllFoodsAvailable=True,
+            maxMissingFoods=5,
+        )
+        found_ids = {item["recipe"]["id"] for item in items}
+        assert str(ready.id) in found_ids
+        assert str(almost.id) not in found_ids
+    finally:
+        for recipe in [ready, almost]:
+            unique_user.repos.recipes.delete(recipe.slug)
+
+
+def test_suggest_from_on_hand_still_narrows_when_foods_picked(api_client: TestClient, unique_user: TestUser):
+    picked = create_food(unique_user)
+    on_hand = create_food(unique_user, on_hand=True)
+    with_picked = create_recipe(unique_user, foods=[picked, on_hand])
+    only_on_hand = create_recipe(unique_user, foods=[on_hand])
+    try:
+        items = suggestion_items(
+            api_client,
+            unique_user,
+            [str(picked.id)],
+            suggestFromOnHand=True,
+            includeFoodsOnHand=True,
+            maxMissingFoods=5,
+        )
+        found_ids = {item["recipe"]["id"] for item in items}
+        assert str(with_picked.id) in found_ids
+        assert str(only_on_hand.id) not in found_ids
+    finally:
+        for recipe in [with_picked, only_on_hand]:
+            unique_user.repos.recipes.delete(recipe.slug)
+
+
+def test_suggest_from_on_hand_with_on_hand_substitute(api_client: TestClient, unique_user: TestUser):
+    broth = create_food(unique_user, on_hand=True)
+    stock = create_food(unique_user)
+    set_food_substitutions(unique_user, stock, [IngredientFoodSubstitutionCreate(substitute_food_id=broth.id)])
+
+    recipe = create_recipe(unique_user, foods=[stock])
+    try:
+        items = suggestion_items(
+            api_client,
+            unique_user,
+            [],
+            suggestFromOnHand=True,
+            includeFoodsOnHand=True,
+            includeSubstitutions=True,
+            maxMissingFoods=5,
+        )
+        found = [item for item in items if item["recipe"]["id"] == str(recipe.id)]
+        assert len(found) == 1
+        assert found[0]["missingFoods"] == []
+        assert [sub["substituteFood"]["id"] for sub in found[0]["substitutedFoods"]] == [str(broth.id)]
+    finally:
+        unique_user.repos.recipes.delete(recipe.slug)

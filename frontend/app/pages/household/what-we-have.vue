@@ -63,6 +63,16 @@
       />
       <v-spacer />
       <v-btn
+        v-if="canOrganize"
+        variant="flat"
+        color="primary"
+        :prepend-icon="$globals.icons.create"
+        data-testid="wwh-add-food"
+        @click="openAddFoodDialog()"
+      >
+        {{ $t("what-we-have.add-food") }}
+      </v-btn>
+      <v-btn
         variant="tonal"
         color="primary"
         :prepend-icon="$globals.icons.search"
@@ -210,8 +220,30 @@
         </li>
       </ul>
 
+      <v-alert
+        v-if="visibleFoods.length && hiddenSearchMatchCount"
+        type="info"
+        variant="tonal"
+        density="compact"
+        class="mt-3"
+        data-testid="wwh-hidden-matches-banner"
+      >
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+          <span>{{ $t("what-we-have.hidden-in-all-foods", { count: hiddenSearchMatchCount }, hiddenSearchMatchCount) }}</span>
+          <v-btn
+            variant="text"
+            size="small"
+            color="primary"
+            data-testid="wwh-show-all-matches"
+            @click="onlyInRecipes = false"
+          >
+            {{ $t("what-we-have.show-all-foods-matches") }}
+          </v-btn>
+        </div>
+      </v-alert>
+
       <div
-        v-else
+        v-if="!visibleFoods.length"
         class="text-center py-8"
         data-testid="wwh-empty"
       >
@@ -220,6 +252,28 @@
         </div>
         <div class="text-medium-emphasis">
           {{ $t("what-we-have.no-foods-match-hint") }}
+        </div>
+        <div class="d-flex justify-center flex-wrap ga-2 mt-4">
+          <v-btn
+            v-if="hiddenSearchMatchCount"
+            variant="tonal"
+            color="primary"
+            :prepend-icon="$globals.icons.search"
+            data-testid="wwh-show-all-matches"
+            @click="onlyInRecipes = false"
+          >
+            {{ $t("what-we-have.show-all-foods-matches") }} ({{ hiddenSearchMatchCount }})
+          </v-btn>
+          <v-btn
+            v-if="canOrganize"
+            variant="flat"
+            color="primary"
+            :prepend-icon="$globals.icons.create"
+            data-testid="wwh-empty-add-food"
+            @click="openAddFoodDialog(search)"
+          >
+            {{ search.trim() ? $t("what-we-have.add-named-food", { food: search.trim() }) : $t("what-we-have.add-food") }}
+          </v-btn>
         </div>
       </div>
 
@@ -236,14 +290,110 @@
         </v-btn>
       </div>
     </template>
+
+    <BaseDialog
+      v-model="addFoodDialog"
+      bottom-sheet
+      :icon="$globals.icons.foods"
+      :title="$t('data-pages.foods.create-food')"
+      color="primary"
+      max-width="600px"
+      width="100%"
+      :loading="creating"
+      :submit-disabled="!canSubmitNewFood"
+      :submit-text="$t('general.create')"
+      can-submit
+      keep-open
+      @submit="submitNewFood"
+      @cancel="closeAddFoodDialog"
+      @close="resetNewFoodForm()"
+    >
+      <v-card-text class="pt-4">
+        <v-text-field
+          v-model="newFood.name"
+          data-testid="wwh-new-food-name"
+          :label="$t('general.name')"
+          :rules="[validators.required]"
+          variant="outlined"
+          density="comfortable"
+          autofocus
+          autocomplete="off"
+          class="mb-3"
+        />
+
+        <v-alert
+          v-if="duplicateFood"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          data-testid="wwh-duplicate-alert"
+        >
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+            <span>
+              {{ $t("what-we-have.food-already-exists", { name: duplicateFood.name }) }}
+              <template v-if="isOnHand(duplicateFood)">
+                {{ $t("what-we-have.already-in-what-we-have") }}
+              </template>
+            </span>
+            <v-btn
+              v-if="!isOnHand(duplicateFood)"
+              size="small"
+              color="warning"
+              variant="flat"
+              :loading="saving.has(duplicateFood.id)"
+              data-testid="wwh-duplicate-mark-have"
+              @click="markDuplicateOnHand(duplicateFood)"
+            >
+              {{ $t("what-we-have.mark-existing-have-it") }}
+            </v-btn>
+          </div>
+        </v-alert>
+
+        <v-text-field
+          v-model="newFood.pluralName"
+          data-testid="wwh-new-food-plural"
+          :label="$t('general.plural-name')"
+          variant="outlined"
+          density="comfortable"
+          autocomplete="off"
+          class="mb-3"
+        />
+
+        <v-autocomplete
+          v-model="newFood.labelId"
+          data-testid="wwh-new-food-label"
+          :items="allLabels"
+          :custom-filter="normalizeFilter"
+          item-value="id"
+          item-title="name"
+          clearable
+          :label="$t('data-pages.foods.food-label')"
+          variant="outlined"
+          density="comfortable"
+          class="mb-2"
+        />
+
+        <v-switch
+          v-model="newFood.onHand"
+          data-testid="wwh-new-food-on-hand"
+          :label="$t('what-we-have.mark-on-hand-now')"
+          color="success"
+          hide-details
+        />
+      </v-card-text>
+    </BaseDialog>
   </v-container>
 </template>
 
 <script setup lang="ts">
 import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import { resetFoodStore } from "~/composables/store/use-food-store";
+import { useLabelStore } from "~/composables/store/use-label-store";
 import { alert } from "~/composables/use-toast";
 import { useRecipeFinderPreferences } from "~/composables/use-users/preferences";
+import { normalizeFilter } from "~/composables/use-utils";
+import { validators } from "~/composables/use-validators";
 import { useWhatWeHave } from "~/composables/use-what-we-have";
 import type { AvailabilityFilter } from "~/composables/use-what-we-have";
 import type { IngredientFoodOut } from "~/lib/api/types/recipe";
@@ -258,6 +408,9 @@ const REFRESH_INTERVAL_MS = 30_000;
 const i18n = useI18n();
 const auth = useMealieAuth();
 const router = useRouter();
+const canOrganize = computed(() => Boolean(auth.user.value?.canOrganize));
+const labelStore = useLabelStore();
+const { store: allLabels } = labelStore;
 
 useSeoMeta({
   title: i18n.t("what-we-have.title"),
@@ -266,6 +419,7 @@ useSeoMeta({
 const {
   ready,
   refreshing,
+  creating,
   loadFailed,
   lastUpdated,
   search,
@@ -278,13 +432,47 @@ const {
   matchingFoods,
   visibleFoods,
   hiddenCount,
+  hiddenSearchMatchCount,
   isOnHand,
   refresh,
   setOnHand,
   retry,
   setFilter,
   showMore,
+  findDuplicateFood,
+  createFood,
 } = useWhatWeHave(() => auth.user.value?.householdSlug);
+
+const addFoodDialog = ref(false);
+const newFood = reactive({
+  name: "",
+  pluralName: "",
+  labelId: null as string | null,
+  onHand: true,
+});
+
+const duplicateFood = computed(() => findDuplicateFood(newFood.name));
+const canSubmitNewFood = computed(() => Boolean(newFood.name.trim()) && !duplicateFood.value && !creating.value);
+
+function resetNewFoodForm(initialName = "") {
+  newFood.name = initialName.trim();
+  newFood.pluralName = "";
+  newFood.labelId = null;
+  newFood.onHand = true;
+}
+
+function openAddFoodDialog(initialName = "") {
+  resetNewFoodForm(initialName);
+  if (!allLabels.value.length) {
+    labelStore.actions.refresh();
+  }
+  addFoodDialog.value = true;
+}
+
+function closeAddFoodDialog() {
+  addFoodDialog.value = false;
+  resetNewFoodForm();
+}
 
 const filterOptions = computed<{ value: AvailabilityFilter; label: string; count: number }[]>(() => [
   { value: "all", label: i18n.t("what-we-have.filter-all"), count: counts.value.all },
@@ -327,12 +515,49 @@ async function choose(food: IngredientFoodOut, value: boolean) {
   }
 }
 
+async function markDuplicateOnHand(existing: IngredientFoodOut) {
+  changedAnything = true;
+  const ok = await setOnHand(existing.id, true);
+  if (ok) {
+    search.value = existing.name;
+    closeAddFoodDialog();
+  }
+  else {
+    alert.error(i18n.t("what-we-have.could-not-save-food", { food: existing.name }));
+  }
+}
+
+async function submitNewFood() {
+  if (!canSubmitNewFood.value) {
+    return;
+  }
+  const name = newFood.name.trim();
+  const { food: created } = await createFood({
+    name,
+    pluralName: newFood.pluralName,
+    labelId: newFood.labelId,
+    onHand: newFood.onHand,
+  });
+  if (!created) {
+    alert.error(i18n.t("what-we-have.could-not-create-food", { food: name }));
+    return;
+  }
+
+  changedAnything = true;
+  closeAddFoodDialog();
+  if (search.value && !visibleFoods.value.some(f => f.id === created.id)) {
+    search.value = "";
+  }
+  alert.success(i18n.t("what-we-have.food-added", { food: created.name }));
+}
+
 function findRecipes() {
-  // the finder reads its options from the saved preferences, so set the one that makes it
-  // search from what's on hand without any ingredient being picked
+  // the finder reads its options from the saved preferences; clear picked foods so it
+  // automatically suggests ready and almost-ready recipes from What We Have
   const preferences = useRecipeFinderPreferences();
+  preferences.value.foodIds = [];
   preferences.value.includeFoodsOnHand = true;
-  preferences.value.requireAllFoodsAvailable = true;
+  preferences.value.requireAllFoodsAvailable = false;
   router.push(`/g/${auth.user.value?.groupSlug}/recipes/finder`);
 }
 
