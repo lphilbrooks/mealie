@@ -7,6 +7,7 @@ from sqlalchemy.orm import joinedload, selectinload, with_expression
 from mealie.db.models.household.household import Household
 from mealie.db.models.household.shopping_list import ShoppingListItem
 from mealie.db.models.recipe.ingredient import (
+    IngredientFoodAliasModel,
     IngredientFoodModel,
     RecipeIngredientModel,
     RecipeIngredientSubstitutionModel,
@@ -130,11 +131,47 @@ class RepositoryFood(GroupRepositoryGeneric[IngredientFoodOut, IngredientFoodMod
                 .values(substitute_food_id=to_food)
             )
 
+    def _merge_aliases(self, from_model: IngredientFoodModel, to_model: IngredientFoodModel) -> None:
+        """
+        Copies the merged-away food's name, plural name, and aliases onto the target as aliases
+        so future ingredient parsing still resolves them to the surviving food.
+        """
+
+        seen_normalized: set[str] = set()
+        for existing in [to_model.name, to_model.plural_name, *(alias.name for alias in to_model.aliases)]:
+            if existing and existing.strip():
+                norm = IngredientFoodModel.normalize(existing.strip())
+                if norm:
+                    seen_normalized.add(norm)
+
+        candidates = [from_model.name, from_model.plural_name, *(alias.name for alias in from_model.aliases)]
+        for candidate in candidates:
+            if not candidate or not candidate.strip():
+                continue
+
+            name = candidate.strip()
+            norm = IngredientFoodModel.normalize(name)
+            if not norm or norm in seen_normalized:
+                continue
+
+            seen_normalized.add(norm)
+            to_model.aliases.append(IngredientFoodAliasModel(session=self.session, name=name))
+
+    @staticmethod
+    def _merge_households_on_hand(from_model: IngredientFoodModel, to_model: IngredientFoodModel) -> None:
+        """Keeps any household's on-hand flag from the merged-away food on the surviving target."""
+
+        for household in list(from_model.households_with_ingredient_food):
+            if household not in to_model.households_with_ingredient_food:
+                to_model.households_with_ingredient_food.append(household)
+
     def merge(self, from_food: UUID4, to_food: UUID4) -> IngredientFoodOut | None:
         from_model = self._get_food(from_food)
         to_model = self._get_food(to_food)
 
         to_model.ingredients += from_model.ingredients
+        self._merge_aliases(from_model, to_model)
+        self._merge_households_on_hand(from_model, to_model)
         self._merge_substitutions(from_model, to_model)
         self._merge_recipe_substitutions(from_food, to_food)
 

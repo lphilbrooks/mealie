@@ -368,3 +368,71 @@ def test_food_listing_query_count_does_not_grow_with_foods(unique_user: TestUser
     few = statements_to_list_all()
     add_foods(12)
     assert statements_to_list_all() == few
+
+
+def test_food_merger_preserves_aliases_and_source_names(unique_user: TestUser):
+    """Merging copies the source food's name, plural name, and aliases onto the target without duplicates."""
+
+    repo = unique_user.repos.ingredient_foods
+    target_name = f"TargetSalt-{random_string(6)}"
+    target_plural = f"TargetSalts-{random_string(6)}"
+    shared_alias = f"SeaSalt-{random_string(6)}"
+
+    source_name = f"KosherSalt-{random_string(6)}"
+    source_plural = f"KosherSalts-{random_string(6)}"
+    unique_alias = f"FlakySalt-{random_string(6)}"
+
+    target = repo.create(
+        IngredientFoodSave(
+            name=target_name,
+            plural_name=target_plural,
+            group_id=unique_user.group_id,
+            aliases=[IngredientFoodAliasCreate(name=shared_alias)],
+        )
+    )
+    source = repo.create(
+        IngredientFoodSave(
+            name=source_name,
+            plural_name=source_plural,
+            group_id=unique_user.group_id,
+            aliases=[
+                IngredientFoodAliasCreate(name=shared_alias.lower()),
+                IngredientFoodAliasCreate(name=target_name.upper()),
+                IngredientFoodAliasCreate(name=unique_alias),
+            ],
+        )
+    )
+
+    merged = repo.merge(source.id, target.id)
+    assert merged is not None
+
+    alias_names = {alias.name for alias in merged.aliases}
+    assert alias_names == {shared_alias, source_name, source_plural, unique_alias}
+
+
+def test_food_merger_preserves_households_on_hand(unique_user: TestUser, h2_user: TestUser):
+    """Merging keeps on-hand status from the merged-away food and unions households without duplicating."""
+
+    repo = unique_user.repos.ingredient_foods
+    household_1 = unique_user.repos.households.get_by_slug_or_id(unique_user.household_id)
+    household_2 = unique_user.repos.households.get_by_slug_or_id(h2_user.household_id)
+    assert household_1 and household_2
+
+    target = repo.create(
+        IngredientFoodSave(
+            name=random_string(10),
+            group_id=unique_user.group_id,
+            households_with_ingredient_food=[household_1.slug],
+        )
+    )
+    source = repo.create(
+        IngredientFoodSave(
+            name=random_string(10),
+            group_id=unique_user.group_id,
+            households_with_ingredient_food=[household_1.slug, household_2.slug],
+        )
+    )
+
+    merged = repo.merge(source.id, target.id)
+    assert merged is not None
+    assert set(merged.households_with_ingredient_food) == {household_1.slug, household_2.slug}
