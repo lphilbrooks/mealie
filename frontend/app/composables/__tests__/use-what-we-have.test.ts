@@ -5,13 +5,14 @@ import type { IngredientFoodOut } from "~/lib/api/types/recipe";
 
 const mocks = vi.hoisted(() => ({
   getAll: vi.fn(),
+  createOne: vi.fn(),
   addFoodsOnHand: vi.fn(),
   removeFoodsOnHand: vi.fn(),
 }));
 
 vi.mock("~/composables/api", () => ({
   useUserApi: () => ({
-    foods: { getAll: mocks.getAll },
+    foods: { getAll: mocks.getAll, createOne: mocks.createOne },
     households: { addFoodsOnHand: mocks.addFoodsOnHand, removeFoodsOnHand: mocks.removeFoodsOnHand },
   }),
 }));
@@ -335,5 +336,99 @@ describe("useWhatWeHave", () => {
     page.showMore();
     expect(page.visibleFoods.value).toHaveLength(WHAT_WE_HAVE_PAGE_SIZE + 10);
     expect(page.hiddenCount.value).toBe(0);
+  });
+
+  test("counts hidden matching foods when only-in-recipes filter hides unused database items", async () => {
+    serverReturns([
+      food("1", { name: "potato", recipeCount: 2 }),
+      food("2", { name: "baby potato", recipeCount: 0 }),
+      food("3", { name: "sweet potato", recipeCount: 0, householdsWithIngredientFood: [HOUSEHOLD] }),
+    ]);
+    const page = useWhatWeHave(householdSlug);
+    await page.refresh();
+
+    expect(page.hiddenSearchMatchCount.value).toBe(0);
+
+    page.search.value = "potato";
+    expect(names(page)).toEqual(["potato", "sweet potato"]);
+    expect(page.hiddenSearchMatchCount.value).toBe(1);
+
+    page.onlyInRecipes.value = false;
+    expect(names(page)).toEqual(["baby potato", "potato", "sweet potato"]);
+    expect(page.hiddenSearchMatchCount.value).toBe(0);
+  });
+
+  test("finds duplicates across name, plural name, and aliases regardless of recipe use or accents", async () => {
+    serverReturns([
+      food("1", { name: "Crème fraîche", recipeCount: 0 }),
+      food("2", { name: "tomato", pluralName: "tomatoes", recipeCount: 3 }),
+      food("3", { name: "salt", aliases: [{ name: "Sea Salt" }], recipeCount: 1 }),
+    ]);
+    const page = useWhatWeHave(householdSlug);
+    await page.refresh();
+
+    expect(page.findDuplicateFood("  creme fraiche ")?.id).toBe("1");
+    expect(page.findDuplicateFood("TOMATOES")?.id).toBe("2");
+    expect(page.findDuplicateFood("sea salt")?.id).toBe("3");
+    expect(page.findDuplicateFood("pepper")).toBeUndefined();
+    expect(page.findDuplicateFood("   ")).toBeUndefined();
+  });
+
+  test("creates a new food on hand, keeps it visible in recipe-scoped view, and survives concurrent refresh", async () => {
+    serverReturns([food("butter", { recipeCount: 2 }), food("sugar", { recipeCount: 1 })]);
+    const page = useWhatWeHave(householdSlug);
+    await page.refresh();
+
+    // a refresh starts before createFood finishes and returns the pre-create server list
+    const stale = deferred<{ data: { items: IngredientFoodOut[] }; error: null }>();
+    mocks.getAll.mockReturnValueOnce(stale.promise);
+    const refreshing = page.refresh();
+
+    const createdFood = food("marmite-id", {
+      name: "Marmite",
+      pluralName: null,
+      labelId: "label-1",
+      recipeCount: 0,
+      householdsWithIngredientFood: [HOUSEHOLD],
+    });
+    mocks.createOne.mockResolvedValueOnce({ data: createdFood, error: null });
+
+    const result = await page.createFood({
+      name: "  Marmite ",
+      pluralName: "   ",
+      labelId: "label-1",
+      onHand: true,
+    });
+
+    expect(result.error).toBeNull();
+    expect(result.food?.id).toBe("marmite-id");
+    expect(mocks.createOne).toHaveBeenCalledExactlyOnceWith({
+      name: "Marmite",
+      pluralName: null,
+      labelId: "label-1",
+      householdsWithIngredientFood: [HOUSEHOLD],
+    });
+    expect(names(page)).toEqual(["butter", "Marmite", "sugar"]);
+    expect(onHand(page, "marmite-id")).toBe(true);
+
+    stale.resolve({ data: { items: [food("butter", { recipeCount: 2 }), food("sugar", { recipeCount: 1 })] }, error: null });
+    await refreshing;
+    expect(names(page)).toEqual(["butter", "Marmite", "sugar"]);
+  });
+
+  test("returns error when creating a food fails or name is blank", async () => {
+    serverReturns([food("butter")]);
+    const page = useWhatWeHave(householdSlug);
+    await page.refresh();
+
+    const blankResult = await page.createFood({ name: "   ", onHand: true });
+    expect(blankResult.food).toBeNull();
+    expect(mocks.createOne).not.toHaveBeenCalled();
+
+    mocks.createOne.mockResolvedValueOnce({ data: null, error: new Error("Conflict") });
+    const failResult = await page.createFood({ name: "butter", onHand: false });
+    expect(failResult.food).toBeNull();
+    expect(failResult.error).toBeInstanceOf(Error);
+    expect(page.creating.value).toBe(false);
   });
 });

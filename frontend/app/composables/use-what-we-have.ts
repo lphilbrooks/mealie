@@ -5,6 +5,13 @@ import type { IngredientFoodOut } from "~/lib/api/types/recipe";
 
 export type AvailabilityFilter = "all" | "have" | "out";
 
+export interface CreateWhatWeHaveFoodInput {
+  name: string;
+  pluralName?: string | null;
+  labelId?: string | null;
+  onHand: boolean;
+}
+
 /** How many rows are added each time the list is extended */
 export const WHAT_WE_HAVE_PAGE_SIZE = 150;
 
@@ -29,6 +36,7 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
   const foods = ref<IngredientFoodOut[]>([]);
   const ready = ref(false);
   const refreshing = ref(false);
+  const creating = ref(false);
   const loadFailed = ref(false);
   const lastUpdated = ref<Date | null>(null);
 
@@ -82,7 +90,8 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
       }
 
       const current = new Map(foods.value.map(food => [food.id, food]));
-      foods.value = data.items.map((incoming) => {
+      const incomingIds = new Set(data.items.map(food => food.id));
+      const merged = data.items.map((incoming) => {
         const local = current.get(incoming.id);
         const changedSince = (lastChange.get(incoming.id) ?? 0) > startedAt;
         if (local && (saving.has(incoming.id) || changedSince)) {
@@ -91,6 +100,13 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
         }
         return incoming;
       });
+      // preserve foods created locally while this refresh was already in flight
+      for (const local of foods.value) {
+        if (!incomingIds.has(local.id) && (lastChange.get(local.id) ?? 0) > startedAt) {
+          merged.push(local);
+        }
+      }
+      foods.value = merged.sort((a, b) => a.name.localeCompare(b.name));
 
       loadFailed.value = false;
       lastUpdated.value = new Date();
@@ -166,6 +182,67 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
     limit.value += WHAT_WE_HAVE_PAGE_SIZE;
   }
 
+  function matchesSearch(food: IngredientFoodOut, term: string): boolean {
+    return (
+      normalize(food.name).includes(term)
+      || normalize(food.pluralName).includes(term)
+      || (food.aliases ?? []).some(alias => normalize(alias.name).includes(term))
+    );
+  }
+
+  function findDuplicateFood(name: string): IngredientFoodOut | undefined {
+    const term = normalize(name);
+    if (!term) {
+      return undefined;
+    }
+    return foods.value.find(food => (
+      normalize(food.name) === term
+      || normalize(food.pluralName) === term
+      || (food.aliases ?? []).some(alias => normalize(alias.name) === term)
+    ));
+  }
+
+  async function createFood(
+    input: CreateWhatWeHaveFoodInput,
+  ): Promise<{ food: IngredientFoodOut | null; error: unknown }> {
+    const name = input.name.trim();
+    if (!name) {
+      return { food: null, error: new Error("Name is required") };
+    }
+
+    const pluralName = input.pluralName?.trim() || null;
+    const slug = toValue(householdSlug);
+    creating.value = true;
+    try {
+      const { data, error } = await api.foods.createOne({
+        name,
+        pluralName,
+        labelId: input.labelId || null,
+        householdsWithIngredientFood: input.onHand && slug ? [slug] : [],
+      });
+      if (!data || error) {
+        return { food: null, error: error ?? new Error("Failed to create food") };
+      }
+
+      pinned.add(data.id);
+      lastChange.set(data.id, ++changeCounter);
+      if (!foods.value.some(existing => existing.id === data.id)) {
+        foods.value = [...foods.value, data].sort((a, b) => a.name.localeCompare(b.name));
+      }
+      return { food: data, error: null };
+    }
+    catch (err) {
+      return { food: null, error: err };
+    }
+    finally {
+      creating.value = false;
+    }
+  }
+
+  function isVisibleInScope(food: IngredientFoodOut): boolean {
+    return (food.recipeCount ?? 0) > 0 || isOnHand(food) || pinned.has(food.id);
+  }
+
   /** Whether any food is used in a recipe; if none is, limiting the list to those would hide everything */
   const anyInRecipes = computed(() => foods.value.some(food => (food.recipeCount ?? 0) > 0));
 
@@ -175,7 +252,24 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
       return foods.value;
     }
     // a food marked on hand always counts, or it could never be found to be marked run out
-    return foods.value.filter(food => (food.recipeCount ?? 0) > 0 || isOnHand(food) || pinned.has(food.id));
+    return foods.value.filter(isVisibleInScope);
+  });
+
+  const hiddenSearchMatchCount = computed(() => {
+    if (!onlyInRecipes.value || !anyInRecipes.value) {
+      return 0;
+    }
+    const term = normalize(search.value);
+    if (!term) {
+      return 0;
+    }
+    let hidden = 0;
+    for (const food of foods.value) {
+      if (!isVisibleInScope(food) && matchesSearch(food, term)) {
+        hidden++;
+      }
+    }
+    return hidden;
   });
 
   const counts = computed(() => {
@@ -203,11 +297,7 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
       if (!term) {
         return true;
       }
-      return (
-        normalize(food.name).includes(term)
-        || normalize(food.pluralName).includes(term)
-        || (food.aliases ?? []).some(alias => normalize(alias.name).includes(term))
-      );
+      return matchesSearch(food, term);
     });
   });
 
@@ -218,6 +308,7 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
     // state
     ready,
     refreshing,
+    creating,
     loadFailed,
     lastUpdated,
     search,
@@ -232,6 +323,7 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
     matchingFoods,
     visibleFoods,
     hiddenCount,
+    hiddenSearchMatchCount,
 
     // actions
     isOnHand,
@@ -240,5 +332,7 @@ export function useWhatWeHave(householdSlug: MaybeRefOrGetter<string | undefined
     retry,
     setFilter,
     showMore,
+    findDuplicateFood,
+    createFood,
   };
 }
