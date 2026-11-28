@@ -21,6 +21,10 @@ class RecipeSuggestionQuery(RequestQuery):
     # finds what the household can make from what it has on hand.
     require_all_foods_available: bool = False
 
+    # When True and no explicit foods are picked (with include_foods_on_hand=True), match against
+    # the household's on-hand foods so both ready and almost-ready recipes are suggested.
+    suggest_from_on_hand: bool = False
+
 
 class RecipeSuggestionSubstitutedFood(MealieModel):
     """A food the recipe calls for that the user doesn't have, and the one covering it."""

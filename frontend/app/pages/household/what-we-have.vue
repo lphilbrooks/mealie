@@ -328,11 +328,12 @@ async function choose(food: IngredientFoodOut, value: boolean) {
 }
 
 function findRecipes() {
-  // the finder reads its options from the saved preferences, so set the one that makes it
-  // search from what's on hand without any ingredient being picked
+  // the finder reads its options from the saved preferences; clear picked foods so it
+  // automatically suggests ready and almost-ready recipes from What We Have
   const preferences = useRecipeFinderPreferences();
+  preferences.value.foodIds = [];
   preferences.value.includeFoodsOnHand = true;
-  preferences.value.requireAllFoodsAvailable = true;
+  preferences.value.requireAllFoodsAvailable = false;
   router.push(`/g/${auth.user.value?.groupSlug}/recipes/finder`);
 }
 

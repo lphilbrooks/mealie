@@ -18,6 +18,57 @@
       </template>
     </BasePageTitle>
     <v-container v-if="state.ready">
+      <v-card
+        v-if="isOwnGroup"
+        variant="tonal"
+        color="primary"
+        rounded="lg"
+        class="pa-3 mb-4 d-flex align-center flex-wrap ga-2"
+        data-testid="finder-on-hand-bar"
+      >
+        <div class="d-flex align-center flex-wrap ga-2">
+          <v-icon>
+            {{ $globals.icons.fridge }}
+          </v-icon>
+          <span class="text-body-2 font-weight-medium">
+            {{
+              state.settings.includeFoodsOnHand
+                ? $t("recipe-finder.using-what-we-have", { count: onHandCount }, onHandCount)
+                : $t("recipe-finder.not-using-what-we-have")
+            }}
+          </span>
+          <v-btn
+            variant="text"
+            size="small"
+            color="primary"
+            to="/household/what-we-have"
+            data-testid="finder-edit-what-we-have"
+          >
+            {{ $t("recipe-finder.edit-what-we-have") }}
+          </v-btn>
+        </div>
+        <v-spacer />
+        <div class="d-flex align-center flex-wrap ga-2">
+          <v-chip
+            :color="state.settings.includeFoodsOnHand ? 'primary' : undefined"
+            :variant="state.settings.includeFoodsOnHand ? 'flat' : 'outlined'"
+            :prepend-icon="state.settings.includeFoodsOnHand ? $globals.icons.check : undefined"
+            data-testid="finder-toggle-on-hand"
+            @click="state.settings.includeFoodsOnHand = !state.settings.includeFoodsOnHand"
+          >
+            {{ $t("recipe-finder.include-ingredients-on-hand") }}
+          </v-chip>
+          <v-chip
+            :color="state.settings.requireAllFoodsAvailable ? 'primary' : undefined"
+            :variant="state.settings.requireAllFoodsAvailable ? 'flat' : 'outlined'"
+            :prepend-icon="state.settings.requireAllFoodsAvailable ? $globals.icons.check : undefined"
+            data-testid="finder-toggle-ready-only"
+            @click="state.settings.requireAllFoodsAvailable = !state.settings.requireAllFoodsAvailable"
+          >
+            {{ $t("recipe-finder.ready-to-make-only") }}
+          </v-chip>
+        </div>
+      </v-card>
       <v-row>
         <v-col :cols="useMobile ? 12 : 3">
           <v-container class="ma-0 pa-0">
@@ -400,29 +451,41 @@
                 <v-card-text class="ma-0 pa-0 text-center">
                   {{ $t("recipe-finder.no-recipes-found-description") }}
                 </v-card-text>
-                <!-- nothing is picked and nothing is found: offer the search that needs no picks -->
-                <v-btn
-                  v-if="isOwnGroup && !state.settings.requireAllFoodsAvailable"
-                  variant="tonal"
-                  color="primary"
-                  size="large"
-                  class="mt-4"
-                  :prepend-icon="$globals.icons.fridge"
-                  data-testid="finder-what-we-can-make"
-                  @click="showWhatWeCanMake"
-                >
-                  {{ $t("recipe-finder.show-what-we-can-make") }}
-                </v-btn>
-                <v-btn
-                  v-else-if="isOwnGroup"
-                  variant="text"
-                  color="primary"
-                  class="mt-4"
-                  :prepend-icon="$globals.icons.fridge"
-                  to="/household/what-we-have"
-                >
-                  {{ $t("recipe-finder.update-what-we-have") }}
-                </v-btn>
+                <template v-if="isOwnGroup">
+                  <v-btn
+                    v-if="state.settings.requireAllFoodsAvailable"
+                    variant="tonal"
+                    color="primary"
+                    size="large"
+                    class="mt-4"
+                    :prepend-icon="$globals.icons.fridge"
+                    data-testid="finder-show-almost-ready"
+                    @click="state.settings.requireAllFoodsAvailable = false"
+                  >
+                    {{ $t("recipe-finder.show-almost-ready-recipes") }}
+                  </v-btn>
+                  <v-btn
+                    v-else-if="!state.settings.includeFoodsOnHand"
+                    variant="tonal"
+                    color="primary"
+                    size="large"
+                    class="mt-4"
+                    :prepend-icon="$globals.icons.fridge"
+                    data-testid="finder-what-we-can-make"
+                    @click="showWhatWeCanMake"
+                  >
+                    {{ $t("recipe-finder.show-what-we-can-make") }}
+                  </v-btn>
+                  <v-btn
+                    variant="text"
+                    color="primary"
+                    class="mt-2"
+                    :prepend-icon="$globals.icons.fridge"
+                    to="/household/what-we-have"
+                  >
+                    {{ $t("recipe-finder.update-what-we-have") }}
+                  </v-btn>
+                </template>
               </v-col>
             </v-row>
           </v-container>
@@ -557,7 +620,15 @@ const attrs = computed(() => {
 });
 
 const foodStore = isOwnGroup.value ? useFoodStore() : usePublicFoodStore(groupSlug.value);
-const foods = foodStore.store.value;
+const foods = computed(() => foodStore.store.value);
+const householdSlug = computed(() => auth.user.value?.householdSlug);
+const onHandCount = computed(() => {
+  const slug = householdSlug.value;
+  if (!slug) {
+    return 0;
+  }
+  return foods.value.filter(food => (food.householdsWithIngredientFood ?? []).includes(slug)).length;
+});
 const selectedFoods = ref<IngredientFoodOut[]>([]);
 function addFood(food: IngredientFoodOut) {
   selectedFoods.value = [...selectedFoods.value, food];
@@ -579,7 +650,7 @@ watch(
 );
 
 const toolStore = isOwnGroup.value ? useToolStore() : usePublicToolStore(groupSlug.value);
-const tools = toolStore.store.value;
+const tools = computed(() => toolStore.store.value);
 const selectedTools = ref<ToolOut[]>([]);
 function addTool(tool: ToolOut) {
   selectedTools.value = [...selectedTools.value, tool];
@@ -601,18 +672,18 @@ watch(
 );
 
 async function hydrateFoods() {
+  if (isOwnGroup.value || !foodStore.store.value.length) {
+    await foodStore.actions.refresh();
+  }
   if (!preferences.value.foodIds.length) {
     return;
   }
-  if (!foodStore.store.value.length) {
-    await foodStore.actions.refresh();
-  }
 
-  const foods = preferences.value.foodIds
+  const hydratedFoods = preferences.value.foodIds
     .map(foodId => foodStore.store.value.find(food => food.id === foodId))
     .filter(food => !!food);
 
-  selectedFoods.value = foods;
+  selectedFoods.value = hydratedFoods;
 }
 
 async function hydrateTools() {
@@ -623,25 +694,29 @@ async function hydrateTools() {
     await toolStore.actions.refresh();
   }
 
-  const tools = preferences.value.toolIds
+  const hydratedTools = preferences.value.toolIds
     .map(toolId => toolStore.store.value.find(tool => tool.id === toolId))
     .filter(tool => !!tool);
 
-  selectedTools.value = tools;
+  selectedTools.value = hydratedTools;
 }
 
 onMounted(async () => {
   await Promise.all([hydrateFoods(), hydrateTools()]);
   state.ready = true;
-  if (!selectedFoods.value.length) {
-    // nothing is picked, so no change will trigger a search, but this setting searches without picks
-    if (state.settings.requireAllFoodsAvailable && !selectedTools.value.length) {
+  if (!selectedFoods.value.length && !selectedTools.value.length) {
+    // nothing is picked, so no change will trigger the debounced watcher
+    if (
+      state.settings.requireAllFoodsAvailable
+      || (isOwnGroup.value && state.settings.includeFoodsOnHand)
+      || Boolean(state.settings.queryFilter)
+    ) {
       await searchSuggestions();
     }
     else {
       state.recipesReady = true;
     }
-  };
+  }
 });
 
 const recipeResponseItems = ref<RecipeSuggestionResponseItem[]>([]);
@@ -654,7 +729,7 @@ const recipeSuggestions = computed<RecipeSuggestions>(() => {
     }
     else {
       missingItems.push(responseItem);
-    };
+    }
   });
 
   return {
@@ -666,17 +741,20 @@ const recipeSuggestions = computed<RecipeSuggestions>(() => {
 function showWhatWeCanMake() {
   // the settings watcher picks this up and runs the search
   state.settings.includeFoodsOnHand = true;
-  state.settings.requireAllFoodsAvailable = true;
+  state.settings.requireAllFoodsAvailable = false;
 }
 
 async function searchSuggestions() {
-  // don't search for suggestions if no filter are selected, unless only recipes with every ingredient
-  // available are wanted; that search makes sense with nothing picked, as it can use foods on hand
+  const autoSuggestFromOnHand = isOwnGroup.value && state.settings.includeFoodsOnHand;
+
+  // don't search when nothing is picked unless we're suggesting from What We Have
+  // or filtering by every ingredient being available
   if (
     !selectedFoods.value.length
     && !selectedTools.value.length
     && !state.settings.queryFilter
     && !state.settings.requireAllFoodsAvailable
+    && !autoSuggestFromOnHand
   ) {
     recipeResponseItems.value = [];
     state.recipesReady = true;
@@ -694,6 +772,7 @@ async function searchSuggestions() {
       includeToolsOnHand: state.settings.includeToolsOnHand,
       includeSubstitutions: state.settings.includeSubstitutions,
       requireAllFoodsAvailable: state.settings.requireAllFoodsAvailable,
+      suggestFromOnHand: autoSuggestFromOnHand,
     } as RecipeSuggestionQuery,
     selectedFoods.value.map(food => food.id),
     selectedTools.value.map(tool => tool.id),
