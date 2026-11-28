@@ -23,7 +23,7 @@
         variant="tonal"
         color="primary"
         rounded="lg"
-        class="pa-3 mb-4 d-flex align-center flex-wrap ga-2"
+        :class="useMobile ? 'pa-2 mb-3 d-flex align-center flex-wrap ga-2' : 'pa-3 mb-4 d-flex align-center flex-wrap ga-2'"
         data-testid="finder-on-hand-bar"
       >
         <div class="d-flex align-center flex-wrap ga-2">
@@ -39,7 +39,7 @@
           </span>
           <v-btn
             variant="text"
-            size="small"
+            :size="useMobile ? 'default' : 'small'"
             color="primary"
             to="/household/what-we-have"
             data-testid="finder-edit-what-we-have"
@@ -241,6 +241,7 @@
               </v-col>
             </v-row>
             <v-row
+              v-if="!useMobile || selectedFoods.length || !isOwnGroup || !state.settings.includeFoodsOnHand"
               no-gutters
               class="my-2"
             >
@@ -249,6 +250,7 @@
               </v-col>
             </v-row>
             <v-row
+              v-if="!useMobile || selectedFoods.length || !isOwnGroup || !state.settings.includeFoodsOnHand"
               no-gutters
               class="mt-5"
             >
@@ -384,19 +386,17 @@
                 :key="`${idx}-ready`"
                 cols="12"
               >
-                <v-lazy>
-                  <RecipeSuggestion
-                    :recipe="item.recipe"
-                    :missing-foods="item.missingFoods"
-                    :missing-tools="item.missingTools"
-                    :substituted-foods="item.substitutedFoods"
-                    :disable-checkbox="state.loading"
-                    @add-food="addFood"
-                    @remove-food="removeFood"
-                    @add-tool="addTool"
-                    @remove-tool="removeTool"
-                  />
-                </v-lazy>
+                <RecipeSuggestion
+                  :recipe="item.recipe"
+                  :missing-foods="item.missingFoods"
+                  :missing-tools="item.missingTools"
+                  :substituted-foods="item.substitutedFoods"
+                  :disable-checkbox="state.loading"
+                  @add-food="addFood"
+                  @remove-food="removeFood"
+                  @add-tool="addTool"
+                  @remove-tool="removeTool"
+                />
               </v-col>
             </v-row>
             <v-row
@@ -413,19 +413,17 @@
                 :key="`${idx}-missing`"
                 cols="12"
               >
-                <v-lazy>
-                  <RecipeSuggestion
-                    :recipe="item.recipe"
-                    :missing-foods="item.missingFoods"
-                    :missing-tools="item.missingTools"
-                    :substituted-foods="item.substitutedFoods"
-                    :disable-checkbox="state.loading"
-                    @add-food="addFood"
-                    @remove-food="removeFood"
-                    @add-tool="addTool"
-                    @remove-tool="removeTool"
-                  />
-                </v-lazy>
+                <RecipeSuggestion
+                  :recipe="item.recipe"
+                  :missing-foods="item.missingFoods"
+                  :missing-tools="item.missingTools"
+                  :substituted-foods="item.substitutedFoods"
+                  :disable-checkbox="state.loading"
+                  @add-food="addFood"
+                  @remove-food="removeFood"
+                  @add-tool="addTool"
+                  @remove-tool="removeTool"
+                />
               </v-col>
             </v-row>
           </v-container>
